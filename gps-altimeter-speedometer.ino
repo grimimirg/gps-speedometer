@@ -2,7 +2,7 @@
 #include <TinyGPSPlus.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
-//#include <Adafruit_BMP280.h>
+#include <Adafruit_BMP280.h>
 #include <SimpleKalmanFilter.h>
 
 // --- DISPLAY CONFIG ---
@@ -24,8 +24,17 @@ HardwareSerial serialGPS(2);
 #define LINE_HEIGHT 10
 
 // --- BAROMETRO CONFIG ---
-//Adafruit_BMP280 bmp; // I2C
+#define BARO_SDA 35
+#define BARO_SCL 36
+
+#define STATIC_QNH 1013.25 //USA standard pressure value in hPa at sea level
+float DYNAMIC_QNH = 0;
+
+TwoWire barometerBus = TwoWire(1); // Keeping Display and Barometer busses separate
+Adafruit_BMP280 bmp(&barometerBus);
+
 float baroAltitude = 0;
+float baroPressure = 0;
 
 // --- KALMAN FILTER CONFIG ---
 SimpleKalmanFilter kalmanAltitude(2, 2, 0.01);
@@ -76,6 +85,49 @@ void logLine(const String& text, int size = 1) {
   currentLine++;
 }
 
+void printCoordinates() {
+  if (gps.location.isValid()) {
+    printLine("Lat: " + String(gps.location.lat(), 6), 0);
+    printLine("Lon: " + String(gps.location.lng(), 6), 1);
+  } else {
+    printLine("Lat: ON HOLD...", 0);
+    printLine("Lon: ON HOLD...", 1);
+  }
+}
+
+float calculateDynamicQNH(float pressure, float altitude) {
+  return pressure / pow(1.0 - (altitude / 44330.0), 5.255);
+}
+
+void printAltitude() {
+  if (gps.location.isValid()) {
+    baroPressure = bmp.readPressure() / 100.0; // value in hPa
+    gpsAltitude = gps.altitude.meters();
+
+    if (millis() - lastGPSUpdate > gpsUpdateInterval && gps.altitude.isValid()) {
+      float newQNH = calculateDynamicQNH(baroPressure, gpsAltitude);
+      DYNAMIC_QNH = 0.9 * DYNAMIC_QNH + 0.1 * newQNH;
+      lastGPSUpdate = millis();
+    }
+
+    baroAltitude = bmp.readAltitude(/*STATIC_QNH*/DYNAMIC_QNH);
+    fusedAltitude = kalmanAltitude.updateEstimate(baroAltitude);
+
+    printLine("Alt GPS: " + String(gpsAltitude, 1) + " m", 2);
+    printLine("Alt Baro: " + String(baroAltitude, 1) + " m", 3);
+    printLine("Alt Fused: " + String(fusedAltitude, 1) + " m", 4);
+  } else {
+    printLine("Alt GPS: ON HOLD...", 2);
+    printLine("Alt Baro: ON HOLD...", 3);
+    printLine("Alt Fused: ON HOLD...", 4);
+  }
+}
+
+void printSpeed() {
+  float speed = gps.speed.kmph();
+  printLine("Speed: " + String(speed, 1) + " km/h", 5);
+}
+
 //--------------------------------------------------------------------------------------------------------
 
 void setup() {
@@ -96,56 +148,30 @@ void setup() {
   logLine("GPS found");
 
   // --- Barometer ---
-  //if (!bmp.begin(0x76)) {
-  //  logLine("Barometer not found");
-  //  while (1);
-  //}
-  //
-  //logLine("BMP280 found");
+  barometerBus.begin(BARO_SDA, BARO_SCL);
+  if (!bmp.begin(0x76)) {
+    logLine("Barometer not found");
+    while (1);
+  }
+  
+  logLine("BMP280 found");
 
   delay(4000);
 }
 
 void loop() {
+  clearDisplay();
+
   // --- Read from GPS ---
   while (serialGPS.available() > 0) {
     gps.encode(serialGPS.read());
   }
 
-  if (gps.location.isValid()) {
-    gpsAltitude = gps.altitude.meters();
-  }
-
-  // --- Read from Barometer ---
-  //baroAltitude = bmp.readAltitude(1013.25);
-
-  //fusedAltitude = kalmanAltitude.updateEstimate(baroAltitude);
-
-  // --- GPS correction ---
-  //if (millis() - lastGPSUpdate > gpsUpdateInterval && gps.altitude.isValid()) {
-  //  float correction = 0.2 * (gpsAltitude - fusedAltitude);
-  //  fusedAltitude += correction;
-  //  lastGPSUpdate = millis();
-  //}
-
-  clearDisplay();
-
-  if (gps.location.isValid()) {
-    printLine("Lat: " + String(gps.location.lat(), 6), 0);
-    printLine("Lon: " + String(gps.location.lng(), 6), 1);
-  } else {
-    printLine("Lat: --", 0);
-    printLine("Lon: --", 1);
-  }
-  
-  printLine("Alt GPS: " + String(gpsAltitude, 1) + " m", 2);
-  //printLine("Alt Baro: " + String(baroAltitude, 1) + " m", 3);
-  //printLine("Alt Fused: " + String(fusedAltitude, 1) + " m", 4);
-
-  float speed = gps.speed.kmph();
-  printLine("Speed: " + String(speed, 1) + " km/h", /*5*/3);
+  printCoordinates();
+  printAltitude();
+  printSpeed();
 
   refreshDisplay();
 
-  delay(500);
+  delay(1000);
 }

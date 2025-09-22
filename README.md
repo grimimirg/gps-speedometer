@@ -72,8 +72,3 @@ The example sketch included in this repo:
 - Reads barometric altitude from BMP280.  
 - Fuses the two values with a Kalman filter.  
 - Displays **latitude, longitude, GPS altitude, barometric altitude, and fused altitude** on the OLED.
-
----
-
-## Future Improvements
-- Add the speed feature
